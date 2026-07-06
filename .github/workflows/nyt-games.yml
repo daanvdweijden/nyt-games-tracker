@@ -1,0 +1,87 @@
+name: NYT games
+
+on:
+  schedule:
+    # 6×/day (every 4h) at :17 — :17 avoids the top-of-hour rush when GitHub
+    # delays/drops scheduled runs. Runs ~00,04,08,12,16,20 UTC.
+    - cron: "17 */4 * * *"
+  workflow_dispatch: {}      # manual "Run workflow" button
+
+permissions:
+  contents: write            # allow committing the updated CSVs back
+
+# Never let two runs push at once (a scheduled run + a manual run can overlap).
+concurrency:
+  group: nyt-games
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - run: pip install -r requirements.txt
+
+      # ---- cookie-based; will 401 when the cookie expires ----
+      - name: NYT Mini
+        id: mini
+        continue-on-error: true
+        env:
+          NYT_S_COOKIE: ${{ secrets.NYT_S_COOKIE }}
+        run: python scripts/fetch_nyt_crosswords.py --type mini --start 2025-01-01
+
+      - name: NYT Midi
+        id: midi
+        continue-on-error: true
+        env:
+          NYT_S_COOKIE: ${{ secrets.NYT_S_COOKIE }}
+        # Rolling window only catches late solves (full history is already saved).
+        # 7d keeps the run fast; bump --start for a one-off deeper backfill.
+        run: python scripts/fetch_nyt_crosswords.py --type midi --start "$(date -u -d '7 days ago' +%F)"
+
+      - name: NYT Daily
+        id: daily
+        continue-on-error: true
+        env:
+          NYT_S_COOKIE: ${{ secrets.NYT_S_COOKIE }}
+        run: python scripts/fetch_nyt_crosswords.py --type daily --start "$(date -u -d '7 days ago' +%F)"
+
+      - name: NYT games (Wordle / Connections / Strands)
+        id: nytact
+        continue-on-error: true
+        env:
+          NYT_S_COOKIE: ${{ secrets.NYT_S_COOKIE }}
+        # 4-day window (script default is 14): catches late solves cheaply.
+        run: python scripts/fetch_nyt_games.py --start "$(date -u -d '4 days ago' +%F)"
+
+      - name: Commit updated scores
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/
+          # No-op (and skip the push) when nothing changed — most runs.
+          git diff --cached --quiet && { echo "No changes to commit."; exit 0; }
+          git commit -m "Update puzzle scores ($(date -u +'%F %H:%M') UTC)"
+          git pull --rebase --autostash
+          git push
+
+      # If the cookie expired (or NYT silently changed the API again — see
+      # the silent-drift guard in fetch_nyt_crosswords.py), fail the job so
+      # GitHub emails you to check it — but only ONCE a day, not on every
+      # 4-hourly run, to avoid email spam. The warning still shows in the
+      # logs every run; only the failure (which triggers the email) is
+      # gated to the ~08:xx UTC run and to manual runs.
+      - name: Flag NYT cookie expiry / API drift
+        if: steps.mini.outcome == 'failure' || steps.midi.outcome == 'failure' || steps.daily.outcome == 'failure' || steps.nytact.outcome == 'failure'
+        run: |
+          echo "::warning::A fetch step failed — the NYT_S_COOKIE secret has most likely expired, or NYT changed the API again. Check the step logs, then refresh the secret in repo Settings → Secrets if needed."
+          hour=$(date -u +%H)
+          if [ "$hour" = "08" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            exit 1   # fail loudly -> GitHub emails you (once-daily, or on a manual run)
+          fi
+          echo "Something looks off; staying green this run to avoid repeat emails (daily alert fires at ~08:00 UTC)."

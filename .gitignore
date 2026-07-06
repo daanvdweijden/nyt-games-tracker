@@ -1,0 +1,9 @@
+# Secrets — never commit your NYT cookie
+.env
+
+# Python
+__pycache__/
+*.pyc
+
+# macOS
+.DS_Store
