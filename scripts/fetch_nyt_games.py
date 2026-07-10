@@ -48,9 +48,9 @@ RATE_DELAY = 0.2
 
 GAMES = {
     "wordle":      {"svc": "wordle/v2",      "state": "wordleV2",
-                    "done": lambda gd: gd.get("status") == "WIN"},
+                    "done": lambda gd: gd.get("status") in ("WIN", "FAIL")},
     "connections": {"svc": "connections/v2", "state": "connections",
-                    "done": lambda gd: bool(gd.get("puzzleWon"))},
+                    "done": lambda gd: bool(gd.get("puzzleComplete") or gd.get("puzzleWon"))},
     "strands":     {"svc": "strands/v2",     "state": "strands",
                     "done": lambda gd: bool(gd.get("isSolved"))},
 }
