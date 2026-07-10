@@ -239,11 +239,17 @@ def _parse_game_state(state: dict) -> dict | None:
     used_aid  = bool(gd.get("firstSolveUsedAid"))
     frac      = gd.get("completionFraction") or 0
 
+    # NYT's firstSolveUsedAid flag tracks only whether autocheck was on at
+    # your first solve, not manual reveal/check actions (verified against
+    # months of history: it never flips True for reveal/check-only solves).
+    # Derive "cheated" from the full hint signal instead of trusting it raw.
+    hint_type = derive_hint_type(autocheck or used_aid, revealed, checked)
+
     return {
         "seconds":           seconds,
         "percent_filled":    round(frac * 100),
         "solved":            frac >= 1.0,
-        "cheated":           used_aid,
+        "cheated":           hint_type != "clean",
         "autocheck":         autocheck,
         "solved_at":         _iso_to_epoch(gd.get("firstSolveDate")),
         "opened_at":         "",        # not exposed by the games/state API
@@ -251,7 +257,7 @@ def _parse_game_state(state: dict) -> dict | None:
         "revealed_cells":    revealed,
         "checked_cells":     checked,
         "autochecked_cells": 0,         # not distinguished by this API
-        "hint_type":         derive_hint_type(autocheck or used_aid, revealed, checked),
+        "hint_type":         hint_type,
     }
 
 
